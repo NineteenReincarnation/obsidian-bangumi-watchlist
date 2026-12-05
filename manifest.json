@@ -1,7 +1,7 @@
 {
   "id": "bangumi-watchlist",
   "name": "Bangumi Watchlist",
-  "version": "2.1.0",
+  "version": "0.3.1",
   "minAppVersion": "1.11.4",
   "description": "Track anime in Markdown, sync your Bangumi watch progress, and check the weekly airing schedule.",
   "author": "NineteenReincarnation",
