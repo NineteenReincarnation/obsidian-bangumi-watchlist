@@ -22,11 +22,22 @@ export function planProgress(episodes: Episode[], target: number): ProgressPlan 
   return {from, to: target, ids: selected.map(episode => episode.id), before: selected.map(episode => episode.state ?? 0)};
 }
 
+export function planThrough(episodes: Episode[], through: number, minimum: number): ProgressPlan {
+  if (through > episodes.length || minimum > episodes.length) {
+    throw new Error("Bangumi 还没有录入所选的本篇章节，已保留本地进度。");
+  }
+  const from = watchedCount(episodes);
+  const prefix = episodes.slice(0, through).filter(episode => episode.state !== 2);
+  const extra = Math.max(0, minimum - from - prefix.length);
+  const selected = [...prefix, ...episodes.slice(through).filter(episode => episode.state !== 2).slice(0, extra)];
+  return {from, to: from + selected.length, ids: selected.map(episode => episode.id), before: selected.map(episode => episode.state ?? 0)};
+}
+
 export async function pushProgress(api: Bangumi, state: MetadataStore, key: string, id: number,
-  episodes: Episode[], target: number, allowDecrease: boolean): Promise<void> {
+  episodes: Episode[], target: number, allowDecrease: boolean, prepared?: ProgressPlan): Promise<void> {
   let plan = state.read<ProgressPlan>(key);
   if (plan && plan.to !== target) throw new Error("本地进度已改变，请先解决待同步的章节变更。");
-  plan ??= planProgress(episodes, target);
+  plan ??= prepared ?? planProgress(episodes, target);
   if (target < plan.from && !allowDecrease) throw new Error("降低远端进度需要确认撤销的章节。");
   if (!plan.ids.length) return;
   const desired = plan.to > plan.from ? 2 : 0;

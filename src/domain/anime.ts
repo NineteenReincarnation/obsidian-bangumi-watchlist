@@ -42,10 +42,14 @@ export function count(value: unknown): number | undefined {
 }
 
 export function websiteImage(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
+  if (typeof value !== "string" || !value.trim()) return undefined;
   try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+    const input = value.trim();
+    const url = new URL(input.startsWith("//") ? "https:" + input : input);
+    if (!["lain.bgm.tv", "lain.bgm38.tv", "lain.chii.in", "img.bgm.tv"].includes(url.hostname) ||
+        url.username || url.password || url.port || !["http:", "https:"].includes(url.protocol)) return undefined;
+    url.protocol = "https:";
+    return url.href;
   } catch {
     return undefined;
   }
@@ -56,20 +60,23 @@ export function weekdayValue(raw: unknown): number | undefined {
   return weekday >= 1 && weekday <= 7 ? weekday : undefined;
 }
 
-export function airedEstimate(episodes: Episode[], today: string): { aired: number; incomplete: boolean; todayScheduled: boolean } {
+export function airedEstimate(episodes: Episode[], today: string): { aired: number; dated: number; incomplete: boolean; todayScheduled: boolean } {
   let aired = 0;
+  let dated = 0;
   let incomplete = episodes.length === 0;
   let todayScheduled = false;
   for (const ep of new Map(episodes.map(ep => [ep.id, ep])).values()) {
     const day = new Date(ep.date + "T00:00:00Z");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(ep.date) || !Number.isFinite(+day) || day.toISOString().slice(0, 10) !== ep.date) {
       incomplete = true;
-    } else if (ep.date < today) {
-      aired++;
-    } else if (ep.date === today) {
+      continue;
+    }
+    dated++;
+    if (ep.date < today) aired++;
+    if (ep.date === today) {
       todayScheduled = true;
       incomplete = true;
     }
   }
-  return { aired, incomplete, todayScheduled };
+  return { aired, dated, incomplete, todayScheduled };
 }

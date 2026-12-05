@@ -79,7 +79,11 @@ export default class BangumiPlugin extends Plugin {
     if (current) this.removeChild(current);
     this.runtimePromise = undefined;
     this.runtimeInstance = undefined;
-    if (showCovers) (await this.runtime()).enableCovers();
+    if (current) {
+      const runtime = await this.runtime();
+      runtime.dashboard = current.dashboard;
+      if (showCovers) runtime.enableCovers();
+    }
     for (const dashboard of this.dashboards) void this.report(dashboard.rebuild());
   }
 
@@ -100,7 +104,9 @@ export default class BangumiPlugin extends Plugin {
     if (!(await this.settings()).sync) throw new Error("账号同步已在设置中关闭。");
     const runtime = await this.runtime();
     runtime.enableCovers();
-    return runtime.run(() => runtime.catalog.batch(() => runtime.collections.sync()));
+    const result = await runtime.run(() => runtime.catalog.batch(() => runtime.collections.sync()));
+    void runtime.refreshAiring();
+    return result;
   }
 
   async refresh(): Promise<string> {
@@ -108,7 +114,7 @@ export default class BangumiPlugin extends Plugin {
     if (!settings.airing && !settings.calendar) throw new Error("放送功能已在设置中关闭。");
     const runtime = await this.runtime();
     runtime.enableCovers();
-    return runtime.run(() => runtime.catalog.batch(() => runtime.airing.refresh()));
+    return runtime.refreshAiring(true);
   }
 
   async importLegacy(): Promise<string> {

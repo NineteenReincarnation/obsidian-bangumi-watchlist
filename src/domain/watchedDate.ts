@@ -4,10 +4,21 @@ export function watchedDate(value: unknown): string {
 }
 
 export function dateKey(value: string): string {
-  if (!/^\d{4}-(0[1-9]|1[0-2])(?:-\d{2})?$/.test(value)) return "";
-  if (value.length === 7) return value;
-  const day = new Date(value + "T00:00:00Z");
-  return Number.isFinite(+day) && day.toISOString().slice(0, 10) === value ? value : "";
+  const components = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(value.trim());
+  if (!components || Number(components[2]) < 1 || Number(components[2]) > 12) return "";
+  const month = components[1] + "-" + components[2].padStart(2, "0");
+  if (!components[3]) return month;
+  const key = month + "-" + components[3].padStart(2, "0");
+  const day = new Date(key + "T00:00:00Z");
+  return Number.isFinite(+day) && day.toISOString().slice(0, 10) === key ? key : "";
+}
+
+export function monthDays(year: number, month: number): {offset: number; length: number} {
+  const first = new Date(0);
+  first.setUTCFullYear(year, month - 1, 1);
+  const last = new Date(0);
+  last.setUTCFullYear(year, month, 0);
+  return {offset: (first.getUTCDay() + 6) % 7, length: last.getUTCDate()};
 }
 
 export function matchesDate(value: string, query: string, missing: boolean): boolean {

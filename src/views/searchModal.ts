@@ -68,6 +68,7 @@ export class SearchModal extends Modal {
   private async add(anime: Anime, status: Status, generation: number): Promise<void> {
     try {
       const message = await this.runtime.run(() => this.runtime.collections.add(anime, status, this.runtime.settings.sync));
+      void this.runtime.refreshAiring();
       if (generation === this.generation) {
         new Notice(message);
         this.close();

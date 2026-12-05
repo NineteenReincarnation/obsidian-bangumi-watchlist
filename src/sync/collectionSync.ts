@@ -2,7 +2,7 @@ import { ApiError, type Account, type Bangumi } from "../api/bangumi";
 import type { MetadataStore } from "../cache/metadataCache";
 import type { Anime, Status, SyncField, SyncValues } from "../domain/anime";
 import type { Catalog } from "../vault/catalog";
-import { planProgress, pushProgress, watchedCount, type ProgressPlan } from "./progressSync";
+import { planProgress, planThrough, pushProgress, watchedCount, type ProgressPlan } from "./progressSync";
 
 export interface Conflict {
   id: number;
@@ -13,7 +13,7 @@ export interface Conflict {
 }
 
 interface Baseline extends SyncValues {verifiedEpisodes?: boolean}
-interface Pending {account?: number; from: SyncValues; goal: SyncValues}
+interface Pending {account?: number; from: SyncValues; goal: SyncValues; through?: number}
 type Decision = "pull" | "push" | "equal" | "conflict";
 
 export function compare<T>(local: T | undefined, remote: T | undefined, baseline: T | undefined): Decision {
@@ -57,7 +57,15 @@ export class CollectionSync {
     return account;
   }
 
-  async edit(id: number, changes: SyncValues, syncEnabled: boolean): Promise<string> {
+  markThrough(id: number, through: number, syncEnabled: boolean): Promise<string> {
+    const current = this.catalog.find(id);
+    if (!current || !Number.isSafeInteger(through) || through < 1 || current.total_eps && through > current.total_eps) {
+      throw new Error("请选择有效的集数。");
+    }
+    return this.edit(id, {watched_eps: Math.max(current.watched_eps ?? 0, through)}, syncEnabled, through);
+  }
+
+  async edit(id: number, changes: SyncValues, syncEnabled: boolean, through?: number): Promise<string> {
     const current = this.catalog.find(id);
     if (!current) throw new Error("找不到番剧笔记。");
     const pending = this.state.read<Pending>(this.pendingKey(id));
@@ -71,7 +79,8 @@ export class CollectionSync {
     }
     const expected = syncValues(current);
     const goal = {...pending?.goal, ...changes};
-    if (syncEnabled) this.state.write(this.pendingKey(id), {account: pending?.account ?? account, from: pending?.from ?? expected, goal});
+    const prefix = Math.max(through ?? 0, pending?.through ?? 0) || undefined;
+    if (syncEnabled) this.state.write(this.pendingKey(id), {account: pending?.account ?? account, from: pending?.from ?? expected, goal, through: prefix});
     try {
       await this.catalog.patch(id, changes, expected);
     } catch (error) {
@@ -208,17 +217,26 @@ export class CollectionSync {
       let decision = compare(lhs, rhs, original);
       if (choice === "local" && lhs !== undefined) decision = lhs === rhs ? "equal" : "push";
       if (choice === "remote" && rhs !== undefined) decision = lhs === rhs ? "equal" : "pull";
-      if (field === "watched_eps" && storedPlan && choice !== "remote") {
-        // Retry an ambiguous request with the original episode IDs.
+      const markPrefix = field === "watched_eps" && choice !== "remote" ? pending?.through : undefined;
+      if (field === "watched_eps" && (storedPlan || markPrefix) && choice !== "remote") {
         decision = "push";
       }
-      if (pending?.goal[field] !== undefined && lhs !== pending.goal[field] && lhs === pending.from[field] && !choice) {
+      const appliedRange = markPrefix !== undefined && storedPlan !== undefined && storedPlan.to === lhs;
+      if (pending?.goal[field] !== undefined && lhs !== pending.goal[field] && !choice && !appliedRange &&
+          (lhs === pending.from[field] || markPrefix !== undefined)) {
         this.setConflict(id, field, lhs, rhs, "上次本地编辑未完成，请保留本地或采用 Bangumi 值。");
         continue;
       }
+      let confirmedCount: number | undefined;
       if (decision === "push" && field === "watched_eps" && typeof lhs === "number") {
         episodes ??= await this.api.episodes(id, true);
-        const plan = storedPlan ?? planProgress(episodes, lhs);
+        let plan: ProgressPlan;
+        try {
+          plan = storedPlan ?? (markPrefix !== undefined ? planThrough(episodes, markPrefix, lhs) : planProgress(episodes, lhs));
+        } catch (error) {
+          this.setConflict(id, field, lhs, rhs, error instanceof Error ? error.message : String(error));
+          continue;
+        }
         if (plan.to < plan.from && !storedPlan && !resolution?.confirmedEpisodes) {
           this.setConflict(id, field, lhs, rhs, "降低进度需要确认撤销的章节。");
           continue;
@@ -228,7 +246,10 @@ export class CollectionSync {
         }
         try {
           if (explicitProgress) this.state.write(episodeKey, null);
-          await pushProgress(this.api, this.state, episodeKey, id, episodes, lhs, !!storedPlan || !!resolution?.confirmedEpisodes);
+          const target = markPrefix !== undefined ? plan.to : lhs;
+          await pushProgress(this.api, this.state, episodeKey, id, episodes, target,
+            !!storedPlan || !!resolution?.confirmedEpisodes, plan);
+          confirmedCount = plan.to;
         } catch (error) {
           if (error instanceof ApiError) throw error;
           this.setConflict(id, field, lhs, rhs, error instanceof Error ? error.message : String(error));
@@ -245,9 +266,9 @@ export class CollectionSync {
         nextBaseline.status = value;
         if (decision === "pull") changes.status = value;
       } else {
-        const value = (decision === "pull" ? rhs : lhs) as number | undefined;
+        const value = confirmedCount ?? (decision === "pull" ? rhs : lhs) as number | undefined;
         nextBaseline.watched_eps = value;
-        if (decision === "pull") changes.watched_eps = value;
+        if (decision === "pull" || confirmedCount !== undefined && value !== lhs) changes.watched_eps = value;
         if (episodes) nextBaseline.verifiedEpisodes = true;
         progressAligned = true;
       }
@@ -259,14 +280,15 @@ export class CollectionSync {
     this.catalog.afterSave(() => {
       this.state.write(baselineKey, nextBaseline);
       if (progressAligned) this.state.write(episodeKey, null);
-      this.state.write(pendingKey, Object.keys(remaining).length ? {account: account.id, from: pending?.from ?? {}, goal: remaining} : null);
+      this.state.write(pendingKey, Object.keys(remaining).length ? {account: account.id,
+        from: pending?.from ?? {}, goal: remaining, through: remaining.watched_eps === undefined ? undefined : pending?.through} : null);
     });
   }
 
   async previewDecrease(id: number): Promise<{ids: number[]; positions: number[]}> {
     await this.account();
     const local = this.catalog.find(id)?.watched_eps;
-    if (local === undefined) return {ids: [], positions: []};
+    if (local === undefined || this.state.read<Pending>(this.pendingKey(id))?.through) return {ids: [], positions: []};
     const episodes = await this.api.episodes(id, true);
     const plan = planProgress(episodes, local);
     return plan.to < plan.from

@@ -5,25 +5,28 @@ import type { Runtime } from "../runtime";
 import type { CatalogEntry } from "../vault/catalogFormat";
 import type { Conflict } from "../sync/collectionSync";
 import { renderCover } from "./cover";
+import { watchDatePicker } from "./watchDatePicker";
+import { episodePicker } from "./episodePicker";
 
-interface Filters {name: string; status: string; updates: boolean; weekday: string; date: string; missingDate: boolean; sort: string; page: number}
+export interface Filters {name: string; status: string; updates: boolean; weekday: string; date: string; missingDate: boolean; sort: string; page: number}
 export type Report = (task: Promise<unknown>) => void;
 export type OpenModal = (modal: Modal) => void;
 const pageSize = 24;
 export const initialFilters: Filters = {name: "", status: "", updates: false, weekday: "", date: "", missingDate: false, sort: "updates", page: 0};
 
 export function backlog(anime: Anime): number {
-  return anime.aired_eps === undefined || anime.watched_eps === undefined ? 0 : Math.max(0, anime.aired_eps - anime.watched_eps);
+  return anime.aired_eps === undefined ? 0 : Math.max(0, anime.aired_eps - (anime.watched_eps ?? 0));
 }
 
 export function progressLabel(anime: Anime, runtime: Runtime): string {
   if (!runtime.settings.airing) return "";
-  if (anime.aired_eps === undefined) return "";
-  const info = runtime.airing.progress(anime.bgm_id);
+  if (anime.aired_eps === undefined) return anime.status === "在看" ? "播出进度待查" : "";
+  const ended = !!anime.total_eps && anime.aired_eps === anime.total_eps;
+  const info = ended ? undefined : runtime.airing.progress(anime.bgm_id);
   const lag = backlog(anime);
   const updated = lag > 0 ? "落后 " + lag + " 集" :
-    anime.watched_eps === undefined || info.incomplete || info.stale ? "播出待确认" : "已追平";
-  return updated + (info.todayScheduled ? " · 今日排播" : "") + (info.stale ? " · 缓存" : "");
+    info?.incomplete || info?.stale ? "播出待确认" : anime.aired_eps === 0 ? "尚未播出" : "已追平";
+  return updated + (info?.todayScheduled ? " · 今日排播" : "") + (info?.stale ? " · 缓存" : "");
 }
 
 function select(el: HTMLElement, label: string, options: Array<[string, string]>, selected: string,
@@ -86,7 +89,14 @@ export function renderLibrary(el: HTMLElement, app: App, runtime: Runtime, all: 
     return order || lhs.title.localeCompare(rhs.title, "zh") || lhs.bgm_id - rhs.bgm_id;
   });
   if (!shown.length) {
-    el.createEl("p", {cls: "bangumi-empty", text: all.length ? "没有符合条件的番剧。" : "清单还是空的。可以搜索添加，也可以同步已有收藏。"});
+    let message = all.length ? "没有符合条件的番剧。" : "清单还是空的。可以搜索添加，也可以同步已有收藏。";
+    if (filters.updates && all.length) {
+      if (runtime.airingBusy) message = "正在检查播出进度，已找到的更新会自动显示。";
+      else if (all.some(anime => anime.status === "在看" && anime.aired_eps === undefined)) {
+        message = "暂未发现待补番剧，部分番剧还没有可用的播出进度。";
+      } else if (!all.some(anime => backlog(anime) > 0)) message = "目前没有待补的更新。";
+    }
+    el.createEl("p", {cls: "bangumi-empty", text: message});
     return;
   }
   const lastPage = Math.ceil(shown.length / pageSize) - 1;
@@ -136,24 +146,32 @@ function renderCard(el: HTMLElement, app: App, runtime: Runtime, anime: CatalogE
     if (value) report(runtime.run(() => runtime.collections.edit(id, {status: value as Status}, runtime.settings.sync)));
   });
   status.disabled = runtime.busy;
-  const date = actions.createEl("button", {text: anime.watched_date || "观看时间", attr: {"aria-label": "编辑 " + anime.title + " 的观看时间"}});
+  const date = actions.createEl("button", {text: dateKey(anime.watched_date ?? "") || anime.watched_date || "观看时间",
+    attr: {"aria-label": "选择 " + anime.title + " 的观看时间"}});
   date.disabled = runtime.busy;
   date.addEventListener("click", () => {
-    const modal = new Modal(app).setTitle("观看时间");
-    let pending = anime.watched_date ?? "";
-    new Setting(modal.contentEl).setName(anime.title).setDesc("可填写日期、年月或自定义文本，留空可清除。")
-      .addText(input => input.setValue(pending).setPlaceholder("YYYY-MM-DD").onChange(value => { pending = value; }));
-    new Setting(modal.contentEl).addButton(button => button.setButtonText("保存").setCta().onClick(() => {
+    const modal = watchDatePicker(app, anime, runtime.settings.timezone, value => {
       modal.close();
-      report(runtime.run(() => runtime.catalog.editWatchedDate(id, pending.trim())));
-    }));
+      report(runtime.run(() => runtime.catalog.editWatchedDate(id, value)));
+    });
     openModal(modal);
   });
-  addProgressButton(actions, anime, runtime, report);
+  addProgressButtons(actions, app, anime, runtime, report, openModal);
 }
 
-export function addProgressButton(container: HTMLElement, anime: Anime, runtime: Runtime, report: Report): void {
-  const button = container.createEl("button", {text: "+1", cls: "bangumi-plus",
+export function addProgressButtons(container: HTMLElement, app: App, anime: Anime, runtime: Runtime,
+  report: Report, openModal: OpenModal): void {
+  const actions = container.createDiv({cls: "bangumi-episode-actions"});
+  const range = actions.createEl("button", {text: "选集", attr: {"aria-label": "批量标记 " + anime.title + " 的集数"}});
+  range.disabled = runtime.busy;
+  range.addEventListener("click", () => {
+    const modal = episodePicker(app, anime, runtime, through => {
+      modal.close();
+      report(runtime.run(() => runtime.collections.markThrough(anime.bgm_id, through, runtime.settings.sync)));
+    });
+    openModal(modal);
+  });
+  const button = actions.createEl("button", {text: "+1", cls: "bangumi-plus",
     attr: {"aria-label": anime.title + " 已看加一集"}});
   button.disabled = runtime.busy || !!anime.total_eps && (anime.watched_eps ?? 0) >= anime.total_eps;
   button.addEventListener("click", () => report(runtime.run(() => {

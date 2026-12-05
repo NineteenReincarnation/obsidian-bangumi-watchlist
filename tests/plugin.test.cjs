@@ -60,7 +60,7 @@ test("broadcast counts deduplicate IDs and treat today's and invalid dates as un
     {id: 5, date: "2026-11-31", position: 37},
     {id: 6, date: "", position: 38},
   ];
-  assert.deepEqual(airedEstimate(episodes, "2026-12-05"), {aired: 2, incomplete: true, todayScheduled: true});
+  assert.deepEqual(airedEstimate(episodes, "2026-12-05"), {aired: 2, dated: 4, incomplete: true, todayScheduled: true});
   assert.equal(airedEstimate(episodes, "2026-12-06").aired, 3);
 });
 
@@ -68,6 +68,10 @@ test("watch dates preserve month and text precision and handle empty dates", () 
   const {dateKey, matchesDate, todayInZone, watchedDate} = load("src/domain/watchedDate.ts");
   assert.equal(dateKey("2024-02-29"), "2024-02-29");
   assert.equal(dateKey("2025-02-29"), "");
+  assert.equal(dateKey("2026-12-4"), "2026-12-04");
+  assert.equal(matchesDate("2026-12-4", "2026-12-04", false), true);
+  const {monthDays} = load("src/domain/watchedDate.ts");
+  assert.deepEqual(monthDays(2024, 2), {offset: 3, length: 29});
   assert.equal(matchesDate("2024-02-12", "2024-02", false), true);
   assert.equal(matchesDate("暑假补番", "暑假", false), true);
   assert.equal(matchesDate(watchedDate(null), "", true), true);
@@ -250,4 +254,89 @@ test("Bangumi requests share in-flight reads and bound transport concurrency", a
   assert.equal(requests.some(request => Object.hasOwn(request.headers, "Authorization")), false);
   api.close();
   await assert.rejects(api.episodes(6, false), /操作已结束/);
+});
+
+test("legacy calendar cover links are normalized before cards display them", async () => {
+  const {websiteImage} = load("src/domain/anime.ts");
+  const insecure = "http://lain.bgm.tv/pic/cover/c/1c/b4/390200_Z9jPp.jpg";
+  assert.equal(websiteImage(insecure), insecure.replace("http:", "https:"));
+  assert.equal(websiteImage("//lain.bgm.tv/pic/cover.jpg"), "https://lain.bgm.tv/pic/cover.jpg");
+  assert.equal(websiteImage("http://elsewhere.example/cover.jpg"), undefined);
+  const {Bangumi} = load("src/api/bangumi.ts", {requestUrl: async () => ({
+    status: 200,
+    json: Array.from({length: 7}, (_, i) => ({
+      weekday: {id: i + 1},
+      items: i === 0 ? [{id: 390200, type: 2, name: "Anime", images: {common: "", grid: insecure}}] : [],
+    })),
+  })});
+  const api = new Bangumi("", () => true);
+  assert.equal((await api.calendar())[0].anime.cover, insecure.replace("http:", "https:"));
+});
+
+test("automatic airing refresh recovers legacy calendar covers and reuses fresh metadata", async () => {
+  const {AiringSync} = load("src/sync/airingSync.ts");
+  const {MetadataStore} = load("src/cache/metadataCache.ts");
+  const memory = store();
+  const state = new MetadataStore({loadLocalStorage: memory.read, saveLocalStorage: memory.write});
+  state.write("cache:calendar", {time: Date.now(), value: [{weekday: 1, anime: {bgm_id: 7, title: "Legacy"}}]});
+  let calendars = 0;
+  let episodes = 0;
+  const api = {
+    calendar: async () => {
+      calendars++;
+      return [{weekday: 2, anime: {bgm_id: 7, title: "Anime", cover: "https://lain.bgm.tv/pic/new.jpg"}}];
+    },
+    episodes: async id => {
+      episodes++;
+      return [{id, position: 1, date: id === 7 ? "2001-12-03" : ""}];
+    },
+  };
+  const sync = new AiringSync(api, state, {airing: true, timezone: "Asia/Shanghai"}, () => true);
+  const entries = [
+    {bgm_id: 7, title: "Anime", status: "在看", watched_eps: 0, total_eps: 12},
+    {bgm_id: 8, title: "Undated", status: "在看", watched_eps: 0},
+    {bgm_id: 9, title: "Completed broadcast", status: "在看", aired_eps: 12, total_eps: 12},
+  ];
+  const result = await sync.refresh(entries, false);
+  assert.deepEqual(result.patches.get(7), {aired_eps: 1, air_weekday: 2});
+  assert.equal(result.patches.has(8), false);
+  assert.equal(result.patches.has(9), false);
+  assert.equal(sync.calendar().value[0].anime.cover, "https://lain.bgm.tv/pic/new.jpg");
+  assert.equal(sync.progress(8).aired, undefined);
+  await sync.refresh(entries, false);
+  assert.equal(calendars, 1);
+  assert.equal(episodes, 2);
+});
+
+test("offline range mark fills gaps and preserves watched episodes past the selected number", async () => {
+  const {CollectionSync} = load("src/sync/collectionSync.ts");
+  const state = store();
+  const local = {bgm_id: 7, title: "Example", status: "在看", watched_eps: 2, total_eps: 5};
+  const remote = {...local};
+  const episodes = [2, 0, 0, 2, 0].map((state, i) => ({id: 100 + i, position: i + 1, state}));
+  let online = false;
+  const api = {
+    me: async () => { if (!online) throw new Error("offline"); return {id: 1, username: "test"}; },
+    collections: async () => [{...remote}],
+    entry: async () => ({...remote}),
+    episodes: async () => structuredClone(episodes),
+    setEpisodes: async (id, ids, watched) => {
+      assert.equal(id, 7);
+      assert.deepEqual(ids, [101, 102]);
+      assert.equal(watched, true);
+      for (const ep of episodes) if (ids.includes(ep.id)) ep.state = 2;
+      remote.watched_eps = 4;
+    },
+  };
+  const catalog = {find: () => local, ready: async () => {}, all: () => [local], afterSave: done => done(),
+    patch: async (_, changes) => Object.assign(local, Object.fromEntries(
+      Object.entries(changes).filter(([, value]) => value !== undefined)))};
+  const sync = new CollectionSync(api, state, catalog, "token", () => true);
+  assert.match(await sync.markThrough(7, 3, true), /等待同步/);
+  assert.equal(local.watched_eps, 3);
+  online = true;
+  await sync.sync();
+  assert.deepEqual(episodes.map(ep => ep.state), [2, 2, 2, 2, 0]);
+  assert.equal(local.watched_eps, 4);
+  assert.equal(sync.pending(7), false);
 });

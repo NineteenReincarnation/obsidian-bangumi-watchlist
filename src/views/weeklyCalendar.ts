@@ -1,14 +1,15 @@
 import type { App } from "obsidian";
 import { freshFor } from "../cache/metadataCache";
-import { weekdays } from "../domain/anime";
+import { weekdays, websiteImage } from "../domain/anime";
 import type { Runtime } from "../runtime";
-import { addProgressButton, backlog, openAnime, progressLabel, type OpenModal, type Report } from "./airingAndProgress";
+import { addProgressButtons, backlog, openAnime, progressLabel, type OpenModal, type Report } from "./airingAndProgress";
 import { renderCover } from "./cover";
 
 export function renderCalendar(el: HTMLElement, app: App, runtime: Runtime, report: Report, openModal: OpenModal): void {
   const calendar = runtime.airing.calendar();
   if (!calendar) {
-    el.createEl("p", {cls: "bangumi-empty", text: "点击「刷新放送」获取每周放送表。"});
+    el.createEl("p", {cls: "bangumi-empty", text: runtime.airingIssue ?
+      "暂时无法获取放送表。" : "正在加载每周放送表…"});
     return;
   }
   el.createEl("p", {cls: "bangumi-muted", text: "更新于 " + new Date(calendar.time).toLocaleString() +
@@ -23,16 +24,17 @@ export function renderCalendar(el: HTMLElement, app: App, runtime: Runtime, repo
     for (const {anime} of entries) {
       const known = local.get(anime.bgm_id);
       const row = group.createDiv({cls: "bangumi-calendar-row"});
-      renderCover(row, {...anime, ...known, cover: known?.cover ?? anime.cover}, runtime.showCovers);
+      const entry = {...anime, ...known, cover: websiteImage(known?.cover) ?? anime.cover};
+      renderCover(row, entry, runtime.showCovers);
       const info = row.createDiv({cls: "bangumi-card-main"});
-      const title = info.createEl("button", {cls: "bangumi-title", text: known?.title ?? anime.title});
-      title.addEventListener("click", () => openAnime(app, known ?? anime, runtime.showCovers, openModal));
+      const title = info.createEl("button", {cls: "bangumi-title", text: entry.title});
+      title.addEventListener("click", () => openAnime(app, entry, runtime.showCovers, openModal));
       if (!known) continue;
       const meta = info.createDiv({cls: "bangumi-meta"});
       if (known.status) meta.createSpan({text: known.status});
       const progress = progressLabel(known, runtime);
       if (progress) meta.createSpan({cls: backlog(known) > 0 ? "bangumi-update" : "", text: progress});
-      if (known.status === "在看") addProgressButton(row, known, runtime, report);
+      if (known.status === "在看") addProgressButtons(info, app, known, runtime, report, openModal);
     }
   }
 }
