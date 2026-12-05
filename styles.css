@@ -1,74 +1,153 @@
-.bangumi-panel {
+.bangumi-data-block { display: none; }
+
+.markdown-preview-view:has(.bangumi-dashboard),
+.markdown-source-view.mod-cm6:has(.bangumi-dashboard) { --file-line-width: 68rem; }
+
+.bangumi-panel,
+.bangumi-detail {
   --bangumi-gap: 0.6rem;
+  --bangumi-edge: var(--background-modifier-border);
+  --bangumi-surface: var(--background-primary);
+  --bangumi-raised: var(--background-secondary);
+  color: var(--text-normal);
+}
+
+.bangumi-panel {
   display: grid;
   align-content: start;
   gap: 0.85rem;
-  padding-block: 0.5rem;
 }
 
-.bangumi-panel .bangumi-toolbar,
-.bangumi-panel .bangumi-filters,
-.bangumi-panel .bangumi-row-actions,
-.bangumi-panel .bangumi-meta {
+.bangumi-dashboard { margin-block: 0.5rem 1.25rem; }
+
+.bangumi-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--bangumi-edge);
+  border-radius: var(--radius-l);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--interactive-accent) 13%, var(--bangumi-raised)), var(--bangumi-raised) 75%);
+}
+
+.bangumi-overview { display: flex; align-items: center; gap: 0.7rem; }
+.bangumi-overview h2 { margin: 0 0 0.15rem; font-size: var(--font-ui-large); letter-spacing: 0; }
+.bangumi-brand {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: var(--radius-m);
+  display: grid;
+  place-items: center;
+  color: var(--text-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 16%, var(--bangumi-surface));
+}
+
+.bangumi-toolbar,
+.bangumi-nav,
+.bangumi-filters,
+.bangumi-filters-secondary,
+.bangumi-meta,
+.bangumi-card-actions,
+.bangumi-progress {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--bangumi-gap);
 }
 
-.bangumi-panel .bangumi-toolbar button[aria-pressed="true"] {
+.bangumi-nav { border-bottom: 1px solid var(--bangumi-edge); padding-bottom: 0.55rem; }
+.bangumi-nav > button { box-shadow: none; }
+.bangumi-nav > button[aria-pressed="true"],
+.bangumi-panel .bangumi-primary {
   background: var(--interactive-accent);
   color: var(--text-on-accent);
+  box-shadow: none;
 }
+.bangumi-panel .bangumi-show-covers { margin-inline-start: auto; }
 
-.bangumi-panel .bangumi-filters[hidden],
-.bangumi-panel [role="status"]:empty {
-  display: none;
+.bangumi-filters[hidden],
+.bangumi-show-covers[hidden],
+.bangumi-panel-status:empty { display: none; }
+
+.bangumi-filters > input { flex: 1 1 9rem; min-width: 0; }
+.bangumi-filters-secondary { flex: 1 0 100%; }
+.bangumi-filters-secondary input[type="search"] { width: min(12rem, 100%); }
+.bangumi-toggle { display: inline-flex; align-items: center; gap: 0.3rem; }
+
+.bangumi-meta,
+.bangumi-muted,
+.bangumi-progress { color: var(--text-muted); font-size: var(--font-ui-small); }
+.bangumi-meta { gap: 0.2rem 0.55rem; }
+.bangumi-update { color: var(--text-accent); font-weight: var(--font-semibold); }
+.bangumi-empty { padding: 1.2rem; border: 1px dashed var(--bangumi-edge); border-radius: var(--radius-m); color: var(--text-muted); }
+
+.bangumi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16.5rem, 100%), 1fr)); gap: 0.75rem; }
+.bangumi-card {
+  min-width: 0;
+  padding: 0.7rem;
+  border: 1px solid var(--bangumi-edge);
+  border-radius: var(--radius-m);
+  background: var(--bangumi-surface);
 }
+.bangumi-card-head { display: flex; align-items: start; gap: 0.72rem; min-width: 0; }
+.bangumi-card-main { flex: 1 1 0; min-width: 0; }
+.bangumi-card-actions { border-top: 1px solid var(--bangumi-edge); margin-top: 0.65rem; padding-top: 0.6rem; gap: 0.4rem; }
+.bangumi-card-actions button,
+.bangumi-card-actions select { max-width: 100%; text-overflow: ellipsis; overflow: hidden; }
+.bangumi-card-actions .bangumi-plus { margin-inline-start: auto; }
 
-.bangumi-panel .bangumi-filters select,
-.bangumi-panel .bangumi-filters input,
-.bangumi-panel .bangumi-row-actions button { max-width: 100%; }
-
-.bangumi-panel .bangumi-toggle { display: inline-flex; align-items: center; gap: 0.3rem; }
-.bangumi-panel .bangumi-meta,
-.bangumi-panel .bangumi-muted { color: var(--text-muted); font-size: var(--font-ui-small); }
-
-.bangumi-panel .bangumi-update { color: var(--text-accent); font-weight: var(--font-semibold); }
-.bangumi-panel .bangumi-row,
-.bangumi-panel .bangumi-search-row,
-.bangumi-panel .bangumi-calendar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--bangumi-gap);
-  padding-block: 0.65rem;
-  border-bottom: 1px solid var(--background-modifier-border);
+.bangumi-cover {
+  position: relative;
+  overflow: hidden;
+  width: 64px;
+  flex: 0 0 64px;
+  aspect-ratio: 2 / 3;
+  background: var(--bangumi-raised);
+  border-radius: var(--radius-s);
 }
+.bangumi-cover-icon { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-faint); }
+.bangumi-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
-.bangumi-panel .bangumi-title {
+.bangumi-title {
   background: transparent;
   box-shadow: none;
   color: var(--text-normal);
+  display: block;
   height: auto;
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
-  justify-content: start;
   font-weight: var(--font-semibold);
-  padding: 0.15rem 0;
+  padding: 0;
+  margin-bottom: 0.24rem;
 }
+.bangumi-title:hover { color: var(--text-accent); background: transparent; }
+.bangumi-progress { justify-content: space-between; gap: 0.15rem 0.55rem; margin-top: 0.3rem; }
+.bangumi-card progress { width: 100%; height: 5px; margin-block: 0.3rem; vertical-align: top; accent-color: var(--interactive-accent); }
+.bangumi-plus { color: var(--text-accent); font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
+.bangumi-pagination { justify-content: center; margin-top: 0.8rem; }
 
-.bangumi-panel .bangumi-title:hover { color: var(--text-accent); }
-.bangumi-panel .bangumi-row-main { min-width: 0; }
-.bangumi-panel .bangumi-plus { font-variant-numeric: tabular-nums; }
-.bangumi-panel .bangumi-pagination { margin-block-start: 0.75rem; }
-.bangumi-panel .bangumi-week { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 0.75rem; }
-.bangumi-panel .bangumi-day,
-.bangumi-panel .bangumi-conflict { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); padding: 0.75rem; }
-.bangumi-panel .bangumi-conflict + .bangumi-conflict { margin-block-start: 0.45rem; }
-.bangumi-panel .bangumi-day h3 { font-size: var(--font-ui-medium); margin: 0 0 0.2rem; }
-.bangumi-panel .bangumi-calendar-row:last-child { border-bottom: none; }
-.bangumi-panel .bangumi-calendar-row .bangumi-title,
-.bangumi-panel .bangumi-calendar-row .external-link { flex-basis: 100%; }
+.bangumi-week { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 0.75rem; align-items: start; }
+.bangumi-day,
+.bangumi-conflict { border: 1px solid var(--bangumi-edge); border-radius: var(--radius-m); padding: 0.75rem; }
+.bangumi-day h3 { font-size: var(--font-ui-medium); margin: 0 0 0.2rem; }
+.bangumi-calendar-row { display: flex; align-items: center; gap: 0.55rem; padding-block: 0.55rem; border-bottom: 1px solid var(--bangumi-edge); }
+.bangumi-calendar-row:last-child { border-bottom: none; }
+.bangumi-calendar-row .bangumi-cover { width: 35px; flex-basis: 35px; }
+
+.bangumi-search-results { display: grid; gap: 0.55rem; }
+.bangumi-search-row { display: flex; align-items: start; gap: 0.75rem; border: 1px solid var(--bangumi-edge); border-radius: var(--radius-m); padding: 0.7rem; }
+.bangumi-search-row .bangumi-cover { width: 58px; flex-basis: 58px; }
+.bangumi-search-row .bangumi-title { margin: 0 0 0.25rem; }
+.bangumi-search-row p { margin: 0.35rem 0 0; color: var(--text-muted); font-size: var(--font-ui-small); }
+.bangumi-search-row button { flex-shrink: 0; }
+.bangumi-detail .bangumi-cover { width: 104px; flex-basis: 104px; }
+.bangumi-detail p { margin-block: 0 0.5rem; }
+.bangumi-legacy { margin-top: 1.1rem; padding-top: 0.6rem; border-top: 1px solid var(--bangumi-edge); }
+.bangumi-legacy dt { font-weight: var(--font-semibold); }
+.bangumi-legacy dd { overflow-wrap: anywhere; }
+.bangumi-conflicts { margin-bottom: 0.85rem; }
+.bangumi-conflict + .bangumi-conflict { margin-block-start: 0.45rem; }

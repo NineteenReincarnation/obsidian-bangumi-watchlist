@@ -1,6 +1,7 @@
 import { Component, Modal, Notice, Setting, type App } from "obsidian";
 import { statuses, type Anime, type Status } from "../domain/anime";
 import type { Runtime } from "../runtime";
+import { renderCover } from "./cover";
 
 export class SearchModal extends Modal {
   readonly lifecycle = new Component();
@@ -14,7 +15,7 @@ export class SearchModal extends Modal {
     this.contentEl.addClass("bangumi-panel");
     const form = this.contentEl.createEl("form", {cls: "bangumi-toolbar"});
     const input = form.createEl("input", {type: "search", placeholder: "中文名或日文原名", attr: {"aria-label": "动画标题"}});
-    form.createEl("button", {text: "搜索", type: "submit"});
+    form.createEl("button", {text: "搜索", type: "submit", cls: "bangumi-primary"});
     let status: Status = "想看";
     new Setting(this.contentEl).setName("添加为").addDropdown(select => {
       for (const value of statuses) select.addOption(value, value);
@@ -33,7 +34,14 @@ export class SearchModal extends Modal {
         const list = results.createDiv({cls: "bangumi-search-results"});
         for (const anime of page.rows) {
           const row = list.createDiv({cls: "bangumi-search-row"});
-          row.createEl("span", {text: anime.title});
+          renderCover(row, anime, true);
+          const copy = row.createDiv({cls: "bangumi-card-main"});
+          copy.createEl("h3", {cls: "bangumi-title", text: anime.title});
+          const meta = copy.createDiv({cls: "bangumi-meta"});
+          if (anime.originalTitle) meta.createSpan({text: anime.originalTitle});
+          if (anime.releaseDate) meta.createSpan({text: anime.releaseDate});
+          if (anime.total_eps) meta.createSpan({text: anime.total_eps + " 集"});
+          if (anime.summary) copy.createEl("p", {text: anime.summary});
           const add = row.createEl("button", {text: "加入", type: "button", attr: {"aria-label": "添加 " + anime.title}});
           add.addEventListener("click", () => {
             add.disabled = true;

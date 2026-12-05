@@ -5,6 +5,7 @@ const {test} = require("node:test");
 const {buildSync} = require("esbuild");
 
 class Component {}
+class MarkdownRenderChild {}
 class TFile {}
 class TFolder {}
 class PluginSettingTab {}
@@ -13,13 +14,14 @@ class Plugin {
   app = new Proxy({}, {get: (_, key) => { throw new Error("Startup touched " + String(key)); }});
   registered = [];
   registerView(...args) { this.registered.push(["view", ...args]); }
+  registerMarkdownCodeBlockProcessor(...args) { this.registered.push(["block", ...args]); }
   addRibbonIcon(...args) { this.registered.push(["icon", ...args]); }
   addCommand(...args) { this.registered.push(["command", ...args]); }
   addSettingTab(...args) { this.registered.push(["setting", ...args]); }
   loadData() { throw new Error("Startup read plugin settings."); }
 }
 
-const obsidian = {Component, TFile, TFolder, Plugin, PluginSettingTab, ItemView};
+const obsidian = {Component, TFile, TFolder, Plugin, PluginSettingTab, ItemView, MarkdownRenderChild};
 function load(file, extra = {}) {
   const path = resolve(file);
   const [{text}] = buildSync({entryPoints: [path], external: ["obsidian"], format: "cjs",
@@ -44,7 +46,7 @@ test("cold startup only registers the entry points", () => {
   const plugin = new BangumiPlugin();
   plugin.onload();
   assert.deepEqual(plugin.registered.map(([kind]) => kind),
-    ["view", "icon", "command", "command", "command", "command", "setting"]);
+    ["view", "block", "block", "icon", "command", "command", "command", "command", "command", "setting"]);
 });
 
 test("broadcast counts deduplicate IDs and treat today's and invalid dates as uncertain", () => {
@@ -72,25 +74,79 @@ test("watch dates preserve month and text precision and handle empty dates", () 
   assert.equal(todayInZone("Asia/Shanghai", new Date("2026-12-04T16:00:00Z")), "2026-12-05");
 });
 
-test("note writes use current properties and protect watched_date, custom values and body", async () => {
-  const {NoteManager} = load("src/vault/noteManager.ts");
-  const {defaults, validateSettings} = load("src/settings/schema.ts");
-  const settings = {...defaults, fields: {...defaults.fields, watched_date: "观看时间", watched_eps: "已看"}};
-  validateSettings(settings);
-  assert.throws(() => validateSettings({...settings, fields: {...settings.fields, rating: "watched_date"}}));
-  const file = {basename: "A", path: "Bangumi/A.md"};
-  const frontmatter = {bgm_id: "42", title: "A", 已看: 3, 观看时间: "2026-02", personal: ["x"], air_weekday: "周四"};
-  const body = "# Notes\n\nMy review.\n";
-  const note = {file, anime: {bgm_id: 42, title: "A", watched_eps: 3, watched_date: "2026-02", air_weekday: 4}};
-  const index = {find: () => note, inFolder: () => true, update: (_, anime) => { note.anime = anime; }};
-  const app = {fileManager: {processFrontMatter: async (_, write) => write(frontmatter)}};
-  const manager = new NoteManager(app, settings, index, () => true);
-  await manager.patch(42, {watched_eps: 4, watched_date: "garbage", air_weekday: 5}, {watched_eps: 3});
-  assert.deepEqual(frontmatter, {bgm_id: "42", title: "A", 已看: 4, 观看时间: "2026-02", personal: ["x"], air_weekday: "周五"});
-  assert.equal(body, "# Notes\n\nMy review.\n");
-  await assert.rejects(manager.patch(42, {watched_eps: 5}, {watched_eps: 3}), /已改变/);
-  await manager.editWatchedDate(42, "");
-  assert.equal(frontmatter.观看时间, "");
+test("one Markdown note round-trips imported dates and body and keeps surrounding text intact", () => {
+  const {decodeCatalog, encodeCatalog, fromLegacy, mergeLegacy, newCatalog} = load("src/vault/catalogFormat.ts");
+  const {defaults} = load("src/settings/schema.ts");
+  const fields = {...defaults.fields, watched_date: "观看时间", watched_eps: "已看"};
+  const legacy = fromLegacy({bgm_id: "42", title: "A", 已看: 3, 观看时间: "2026-02", air_weekday: "周四"}, "A", fields);
+  legacy.legacy = [{path: "Bangumi/A.md", body: "## 评论\n\nExample", properties: {personal: ["x"]}}];
+  const rows = new Map();
+  assert.equal(mergeLegacy(rows, [legacy]), 1);
+  const content = "---\r\naliases: [A]\r\n---\r\n" + newCatalog(rows.values()).replaceAll("\n", "\r\n") + "\r\n我的正文\r\n";
+  const parsed = decodeCatalog(content);
+  assert.equal(parsed.get(42).watched_date, "2026-02");
+  assert.equal(parsed.get(42).air_weekday, 4);
+  assert.equal(parsed.get(42).legacy[0].body, legacy.legacy[0].body);
+  assert.deepEqual(parsed.get(42).legacy[0].properties, {personal: ["x"]});
+  assert.equal(mergeLegacy(parsed, [{...legacy, watched_date: "2026-03"}]), 0);
+  assert.equal(parsed.get(42).watched_date, "2026-02");
+  assert.equal(parsed.get(42).legacy.length, 1);
+  assert.match(encodeCatalog(content, parsed.values()), /^---\r\naliases: \[A\]\r\n---/);
+  assert.match(encodeCatalog(content, parsed.values()), /\r\n我的正文\r\n$/);
+  assert.throws(() => decodeCatalog(content + newCatalog()), /完整/);
+  assert.throws(() => decodeCatalog(newCatalog([legacy, legacy])), /数据有误/);
+});
+
+test("a thousand titles are committed in one write and the saved journal follows the write", async () => {
+  const {Catalog} = load("src/vault/catalog.ts");
+  const {decodeCatalog, newCatalog} = load("src/vault/catalogFormat.ts");
+  const {defaults} = load("src/settings/schema.ts");
+  const target = "Bangumi/番剧清单.md";
+  const file = Object.assign(new TFile(), {path: target});
+  let text = newCatalog() + "\nA personal note.";
+  let writes = 0;
+  let journal = 0;
+  const vault = {getAbstractFileByPath: () => file, read: async () => text, process: async (_file, update) => {
+    assert.equal(journal, 0);
+    writes++;
+    text = update(text);
+    return text;
+  }};
+  const catalog = new Catalog({vault}, defaults);
+  await catalog.batch(async () => {
+    for (let id = 1; id <= 1000; id++) await catalog.upsert({bgm_id: id, title: "Anime " + id});
+    await catalog.editWatchedDate(7, "2026");
+    await catalog.patch(7, {watched_eps: 3, watched_date: "ignore this"});
+    catalog.afterSave(() => { journal++; });
+  });
+  assert.equal(writes, 1);
+  assert.equal(journal, 1);
+  assert.equal(decodeCatalog(text).size, 1000);
+  assert.equal(decodeCatalog(text).get(7).watched_date, "2026");
+  assert.equal(decodeCatalog(text).get(7).watched_eps, 3);
+  assert.match(text, /A personal note\.$/);
+});
+
+test("batch merges untouched entries and detects a conflicting edit of the same entry", async () => {
+  const {Catalog} = load("src/vault/catalog.ts");
+  const {decodeCatalog, newCatalog} = load("src/vault/catalogFormat.ts");
+  const {defaults} = load("src/settings/schema.ts");
+  const direct = [{bgm_id: 1, title: "A", watched_eps: 0}, {bgm_id: 2, title: "B", watched_eps: 0}];
+  const file = Object.assign(new TFile(), {path: "Bangumi/番剧清单.md"});
+  let text = newCatalog(direct);
+  const vault = {getAbstractFileByPath: () => file, read: async () => text, process: async (_file, update) => text = update(text)};
+  const catalog = new Catalog({vault}, defaults);
+  await catalog.batch(async () => {
+    await catalog.patch(1, {watched_eps: 1});
+    text = newCatalog([direct[0], {...direct[1], watched_eps: 2}]);
+  });
+  assert.equal(decodeCatalog(text).get(2).watched_eps, 2);
+  await assert.rejects(catalog.batch(async () => {
+    await catalog.patch(1, {watched_eps: 3});
+    text = newCatalog([{...direct[0], watched_eps: 6}, {...direct[1], watched_eps: 2}]);
+    catalog.afterSave(() => assert.fail("The journal must remain pending."));
+  }), /已改变/);
+  assert.equal(decodeCatalog(text).get(1).watched_eps, 6);
 });
 
 test("sync compares fields against their last shared values", () => {
@@ -160,10 +216,10 @@ test("a local plus-one survives disconnection and syncs the exact next unwatched
       remote.watched_eps = 3;
     },
   };
-  const index = {find: () => ({anime: local}), forWrite: async () => {}, all: () => [{anime: local}]};
-  const notes = {patch: async (_, changes) => Object.assign(local, Object.fromEntries(
-    Object.entries(changes).filter(([, value]) => value !== undefined)))};
-  const sync = new CollectionSync(api, state, index, notes, "token", () => true);
+  const catalog = {find: () => local, ready: async () => {}, all: () => [local], afterSave: done => done(),
+    patch: async (_, changes) => Object.assign(local, Object.fromEntries(
+      Object.entries(changes).filter(([, value]) => value !== undefined)))};
+  const sync = new CollectionSync(api, state, catalog, "token", () => true);
   assert.match(await sync.edit(7, {watched_eps: 3}, true), /等待同步/);
   assert.equal(local.watched_eps, 3);
   assert.equal(sync.pending(7), true);

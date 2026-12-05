@@ -27,9 +27,14 @@ function anime(value: unknown, fallback?: number): Anime {
   const id = count(row.id) ?? fallback;
   if (!id) throw new Error("Bangumi 返回了无效条目 ID。");
   const images = row.images ? object(row.images) : {};
+  const title = name(row.name_cn) || name(row.name) || "Bangumi " + id;
+  const originalTitle = name(row.name);
   return {
     bgm_id: id,
-    title: name(row.name_cn) || name(row.name) || "Bangumi " + id,
+    title,
+    originalTitle: originalTitle && originalTitle !== title ? originalTitle : undefined,
+    releaseDate: name(row.date) || name(row.air_date) || undefined,
+    summary: (name(row.short_summary) || name(row.summary)).slice(0, 280) || undefined,
     cover: websiteImage(images.common) ?? websiteImage(images.medium) ?? websiteImage(images.large),
     total_eps: count(row.eps) || undefined,
   };

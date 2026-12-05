@@ -27,12 +27,12 @@ export function renderSettings(el: HTMLElement, app: App, settings: Settings, pl
   new Setting(el).setName("每周放送表").addToggle(t => t.setValue(draft.calendar).onChange(v => { draft.calendar = v; }));
 
   new Setting(el).setName("笔记与日期").setHeading();
-  new Setting(el).setName("笔记目录").setDesc("仓库相对路径。更改前可在文件列表中移动已有笔记。")
+  new Setting(el).setName("番剧清单路径").setDesc("留空使用 " + settings.folder + "/番剧清单.md。移动清单后请填入新路径。")
+    .addText(t => t.setValue(draft.catalogPath).onChange(v => { draft.catalogPath = v.trim().replace(/\\/g, "/"); }));
+  new Setting(el).setName("旧版笔记目录").setDesc("导入旧番剧笔记时查找此目录。")
     .addText(t => t.setValue(draft.folder).onChange(v => { draft.folder = v; }));
-  new Setting(el).setName("新笔记文件名").setDesc("支持 {title} 和 {id}。")
-    .addText(t => t.setValue(draft.template).onChange(v => { draft.template = v; }));
   new Setting(el).setName("放送日期时区").addText(t => t.setValue(draft.timezone).onChange(v => { draft.timezone = v.trim(); }));
-  new Setting(el).setName("Frontmatter 字段映射").setDesc("已有笔记的属性可通过 Obsidian 属性菜单重命名。").setHeading();
+  new Setting(el).setName("旧版笔记字段").setDesc("只在导入旧番剧笔记时使用。").setHeading();
   for (const key of keys) {
     new Setting(el).setName(key).addText(t => t.setValue(draft.fields[key]).onChange(v => { draft.fields[key] = v.trim(); }));
   }

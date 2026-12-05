@@ -6,6 +6,9 @@ export interface Anime {
   bgm_id: number;
   title: string;
   cover?: string;
+  originalTitle?: string;
+  releaseDate?: string;
+  summary?: string;
   status?: Status;
   watched_eps?: number;
   total_eps?: number;
@@ -27,8 +30,8 @@ export interface CalendarEntry {
   anime: Anime;
 }
 
-export const remoteKeys = ["title", "cover", "status", "watched_eps", "total_eps", "aired_eps", "air_weekday", "rating"] as const;
-export const keys = ["bgm_id", ...remoteKeys, "watched_date"] as const;
+export const remoteKeys = ["title", "cover", "originalTitle", "releaseDate", "summary", "status", "watched_eps", "total_eps", "aired_eps", "air_weekday", "rating"] as const;
+export const keys = ["bgm_id", "title", "cover", "status", "watched_eps", "total_eps", "aired_eps", "air_weekday", "rating", "watched_date"] as const;
 export type Key = typeof keys[number];
 export type SyncField = "status" | "watched_eps";
 export type SyncValues = Pick<Anime, SyncField>;

@@ -1,8 +1,7 @@
 import { ApiError, type Account, type Bangumi } from "../api/bangumi";
 import type { MetadataStore } from "../cache/metadataCache";
 import type { Anime, Status, SyncField, SyncValues } from "../domain/anime";
-import type { NoteIndex } from "../vault/noteIndex";
-import type { NoteManager } from "../vault/noteManager";
+import type { Catalog } from "../vault/catalog";
 import { planProgress, pushProgress, watchedCount, type ProgressPlan } from "./progressSync";
 
 export interface Conflict {
@@ -36,7 +35,7 @@ export class CollectionSync {
   private identity?: Account;
 
   constructor(private readonly api: Bangumi, private readonly state: MetadataStore,
-    private readonly index: NoteIndex, private readonly notes: NoteManager,
+    private readonly catalog: Catalog,
     private readonly secretName: string, private readonly active: () => boolean) {}
 
   private baselineKey(account: Account, id: number): string { return "baseline:" + account.id + ":" + id; }
@@ -59,7 +58,7 @@ export class CollectionSync {
   }
 
   async edit(id: number, changes: SyncValues, syncEnabled: boolean): Promise<string> {
-    const current = this.index.find(id)?.anime;
+    const current = this.catalog.find(id);
     if (!current) throw new Error("找不到番剧笔记。");
     const pending = this.state.read<Pending>(this.pendingKey(id));
     const account = this.state.read<number>("account:" + this.secretName);
@@ -74,7 +73,7 @@ export class CollectionSync {
     const goal = {...pending?.goal, ...changes};
     if (syncEnabled) this.state.write(this.pendingKey(id), {account: pending?.account ?? account, from: pending?.from ?? expected, goal});
     try {
-      await this.notes.patch(id, changes, expected);
+      await this.catalog.patch(id, changes, expected);
     } catch (error) {
       if (syncEnabled && this.active()) this.state.write(this.pendingKey(id), pending ?? null);
       throw error;
@@ -91,10 +90,15 @@ export class CollectionSync {
   }
 
   async add(anime: Anime, status: Status, syncEnabled: boolean): Promise<string> {
-    const existing = this.index.find(anime.bgm_id);
-    if (!existing) await this.notes.upsert({...anime, status, watched_eps: 0});
+    const existing = this.catalog.find(anime.bgm_id);
+    if (!existing) {
+      await this.catalog.upsert({...anime, status, watched_eps: 0});
+    } else {
+      await this.catalog.patch(anime.bgm_id, {cover: anime.cover, originalTitle: anime.originalTitle,
+        releaseDate: anime.releaseDate, summary: anime.summary, total_eps: anime.total_eps});
+    }
     if (!syncEnabled) {
-      if (existing) await this.notes.patch(anime.bgm_id, {status});
+      if (existing) await this.catalog.patch(anime.bgm_id, {status});
       return "已保存番剧笔记。";
     }
     if (!existing) {
@@ -104,7 +108,7 @@ export class CollectionSync {
         const identity = await this.account();
         const remote = await this.api.entry(identity, anime.bgm_id);
         if (remote) {
-          await this.notes.patch(anime.bgm_id, {status: remote.status, watched_eps: remote.watched_eps});
+          await this.catalog.patch(anime.bgm_id, {status: remote.status, watched_eps: remote.watched_eps});
           this.state.write(this.baselineKey(identity, anime.bgm_id), syncValues(remote));
           this.state.write(this.pendingKey(anime.bgm_id), null);
           return await this.edit(anime.bgm_id, {status}, true);
@@ -119,11 +123,11 @@ export class CollectionSync {
   }
 
   async sync(): Promise<string> {
-    await this.index.forWrite();
+    await this.catalog.ready();
     const account = await this.account();
     const remote = new Map((await this.api.collections(account)).map(item => [item.bgm_id, item]));
     this.conflicts.clear();
-    const ids = new Set([...remote.keys(), ...this.index.all().map(note => note.anime.bgm_id)]);
+    const ids = new Set([...remote.keys(), ...this.catalog.all().map(anime => anime.bgm_id)]);
     let failures = 0;
     let firstFailure = "";
     let checked = 0;
@@ -145,7 +149,7 @@ export class CollectionSync {
 
   private async reconcile(account: Account, id: number, remote?: Anime,
     resolution?: {field: SyncField; side: "local" | "remote"; confirmedEpisodes?: number[]}): Promise<void> {
-    const local = this.index.find(id)?.anime;
+    const local = this.catalog.find(id);
     const baselineKey = this.baselineKey(account, id);
     const pendingKey = this.pendingKey(id);
     const episodeKey = this.episodeKey(account, id);
@@ -157,12 +161,13 @@ export class CollectionSync {
     }
     if (!local) {
       if (!remote) return;
-      await this.notes.upsert(remote);
-      this.state.write(baselineKey, syncValues(remote));
+      await this.catalog.upsert(remote);
+      const initial = syncValues(remote);
+      this.catalog.afterSave(() => this.state.write(baselineKey, initial));
       if (remote.status === "在看") {
         const watched = watchedCount(await this.api.episodes(id, true));
-        await this.notes.patch(id, {watched_eps: watched}, syncValues(remote));
-        this.state.write(baselineKey, {...syncValues(remote), watched_eps: watched, verifiedEpisodes: true});
+        await this.catalog.patch(id, {watched_eps: watched}, syncValues(remote));
+        this.catalog.afterSave(() => this.state.write(baselineKey, {...initial, watched_eps: watched, verifiedEpisodes: true}));
       }
       return;
     }
@@ -179,7 +184,8 @@ export class CollectionSync {
     }
     const expected = syncValues(local);
     const patch: Partial<Anime> = {title: remote.title === "Bangumi " + id ? undefined : remote.title, cover: remote.cover,
-      total_eps: remote.total_eps, rating: remote.rating};
+      total_eps: remote.total_eps, originalTitle: remote.originalTitle, releaseDate: remote.releaseDate,
+      summary: remote.summary, rating: remote.rating};
     const nextBaseline = {...baseline};
     const remaining = {...pending?.goal};
     const changes: Partial<SyncValues> = {};
@@ -248,16 +254,18 @@ export class CollectionSync {
       delete remaining[field];
       this.conflicts.delete(id + ":" + field);
     }
-    await this.notes.patch(id, {...patch, ...changes}, expected);
+    await this.catalog.patch(id, {...patch, ...changes}, expected);
     if (!this.active()) return;
-    this.state.write(baselineKey, nextBaseline);
-    if (progressAligned) this.state.write(episodeKey, null);
-    this.state.write(pendingKey, Object.keys(remaining).length ? {account: account.id, from: pending?.from ?? {}, goal: remaining} : null);
+    this.catalog.afterSave(() => {
+      this.state.write(baselineKey, nextBaseline);
+      if (progressAligned) this.state.write(episodeKey, null);
+      this.state.write(pendingKey, Object.keys(remaining).length ? {account: account.id, from: pending?.from ?? {}, goal: remaining} : null);
+    });
   }
 
   async previewDecrease(id: number): Promise<{ids: number[]; positions: number[]}> {
     await this.account();
-    const local = this.index.find(id)?.anime.watched_eps;
+    const local = this.catalog.find(id)?.watched_eps;
     if (local === undefined) return {ids: [], positions: []};
     const episodes = await this.api.episodes(id, true);
     const plan = planProgress(episodes, local);

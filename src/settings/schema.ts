@@ -2,7 +2,7 @@ import { keys, type Key } from "../domain/anime";
 
 export interface Settings {
   folder: string;
-  template: string;
+  catalogPath: string;
   fields: Record<Key, string>;
   secret: string;
   sync: boolean;
@@ -13,7 +13,7 @@ export interface Settings {
 
 export const defaults: Settings = {
   folder: "Bangumi",
-  template: "{title} [{id}]",
+  catalogPath: "",
   fields: Object.fromEntries(keys.map(key => [key, key])) as Settings["fields"],
   secret: "",
   sync: true,
@@ -29,9 +29,10 @@ export function validateSettings(value: Settings): void {
     !part || part.startsWith(".") || forbiddenName.test(part) || /[ .]$/.test(part))) {
     throw new Error("请输入仓库内的普通目录，例如 Anime/Bangumi。");
   }
-  if (!value.template.trim() || /[/\\]/.test(value.template) ||
-      /[{}]/.test(value.template.replace(/\{(?:title|id)\}/g, ""))) {
-    throw new Error("文件名模板支持 {title} 和 {id}，每部番剧使用单个文件名。");
+  if (value.catalogPath && (!value.catalogPath.endsWith(".md") ||
+      value.catalogPath.split("/").some(part => !part || part.startsWith(".") || forbiddenName.test(part) ||
+        part.includes("\\") || /[ .]$/.test(part)))) {
+    throw new Error("请输入仓库内的 Markdown 路径，例如 Bangumi/番剧清单.md。");
   }
   const names = keys.map(key => value.fields[key]);
   if (names.some(name => !name || name.trim() !== name || /[\r\n]/.test(name) ||
@@ -45,12 +46,4 @@ export function validateSettings(value: Settings): void {
   } catch {
     throw new Error("请输入有效时区，例如 Asia/Shanghai。");
   }
-}
-
-export function noteFilename(template: string, title: string, id: number): string {
-  let stem = template.replace(/\{(title|id)\}/g, (_, name: string) => name === "title" ? title : String(id))
-    .replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, character => character === "[" ? "［" : character === "]" ? "］" : " ")
-    .replace(/\s+/g, " ").trim().replace(/^\.+|[. ]+$/g, "");
-  if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(stem)) stem = "_" + stem;
-  return (Array.from(stem).slice(0, 100).join("").replace(/[. ]+$/g, "") || "Bangumi " + id) + ".md";
 }

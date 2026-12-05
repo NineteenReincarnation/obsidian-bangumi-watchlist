@@ -1,14 +1,16 @@
-import { Modal, Setting, type App, type TFile } from "obsidian";
+import { Component, MarkdownRenderer, Modal, Setting, type App } from "obsidian";
 import { statuses, weekdays, type Anime, type Status } from "../domain/anime";
 import { dateKey, matchesDate } from "../domain/watchedDate";
 import type { Runtime } from "../runtime";
-import type { Note } from "../vault/noteIndex";
+import type { CatalogEntry } from "../vault/catalogFormat";
 import type { Conflict } from "../sync/collectionSync";
+import { renderCover } from "./cover";
 
-interface Filters {status: string; updates: boolean; weekday: string; date: string; missingDate: boolean; sort: string; page: number}
+interface Filters {name: string; status: string; updates: boolean; weekday: string; date: string; missingDate: boolean; sort: string; page: number}
 export type Report = (task: Promise<unknown>) => void;
-export const pageSize = 40;
-export const initialFilters: Filters = {status: "", updates: false, weekday: "", date: "", missingDate: false, sort: "updates", page: 0};
+export type OpenModal = (modal: Modal) => void;
+const pageSize = 24;
+export const initialFilters: Filters = {name: "", status: "", updates: false, weekday: "", date: "", missingDate: false, sort: "updates", page: 0};
 
 export function backlog(anime: Anime): number {
   return anime.aired_eps === undefined || anime.watched_eps === undefined ? 0 : Math.max(0, anime.aired_eps - anime.watched_eps);
@@ -16,16 +18,12 @@ export function backlog(anime: Anime): number {
 
 export function progressLabel(anime: Anime, runtime: Runtime): string {
   if (!runtime.settings.airing) return "";
-  if (anime.aired_eps === undefined) return "播出进度待更新";
+  if (anime.aired_eps === undefined) return "";
   const info = runtime.airing.progress(anime.bgm_id);
   const lag = backlog(anime);
   const updated = lag > 0 ? "落后 " + lag + " 集" :
-    anime.watched_eps === undefined || info.incomplete || info.stale ? "播出数据待确认" : "已追平";
+    anime.watched_eps === undefined || info.incomplete || info.stale ? "播出待确认" : "已追平";
   return updated + (info.todayScheduled ? " · 今日排播" : "") + (info.stale ? " · 缓存" : "");
-}
-
-export function openNote(app: App, file: TFile): Promise<void> {
-  return app.workspace.getLeaf(false).openFile(file);
 }
 
 function select(el: HTMLElement, label: string, options: Array<[string, string]>, selected: string,
@@ -51,109 +49,153 @@ export function mountFilters(el: HTMLElement, runtime: Runtime, filters: Filters
     filters.page = 0;
     changed();
   };
+  const search = el.createEl("input", {type: "search", placeholder: "搜索清单", attr: {"aria-label": "搜索清单"}});
+  search.value = filters.name;
+  search.addEventListener("input", () => update("name", search.value.trim().toLocaleLowerCase()));
   select(el, "观看状态", [["", "全部状态"], ...statuses.map((status): [string, string] => [status, status])],
     filters.status, value => update("status", value));
   select(el, "放送日", [["", "全部放送日"], ...weekdays.map((day, i): [string, string] => [String(i + 1), day])],
     filters.weekday, value => update("weekday", value));
-  const date = el.createEl("input", {type: "search", placeholder: "观看年月或备注", attr: {"aria-label": "观看时间"}});
-  date.value = filters.date;
-  date.addEventListener("input", () => update("date", date.value.trim()));
-  checkbox(el, "未填写时间", filters.missingDate, value => update("missingDate", value));
-  if (runtime.settings.airing) checkbox(el, "有未看更新", filters.updates, value => update("updates", value));
   select(el, "排序", [
     ...(runtime.settings.airing ? [["updates", "按落后集数"] as [string, string]] : []),
     ["title", "按标题"], ["day", "按放送日"], ["date", "按观看时间"],
   ], runtime.settings.airing || filters.sort !== "updates" ? filters.sort : "title", value => update("sort", value));
+  const dates = el.createDiv({cls: "bangumi-filters-secondary"});
+  const date = dates.createEl("input", {type: "search", placeholder: "观看年月或备注", attr: {"aria-label": "观看时间"}});
+  date.value = filters.date;
+  date.addEventListener("input", () => update("date", date.value.trim()));
+  checkbox(dates, "未填写时间", filters.missingDate, value => update("missingDate", value));
+  if (runtime.settings.airing) checkbox(dates, "有未看更新", filters.updates, value => update("updates", value));
 }
 
-export function renderLibrary(el: HTMLElement, app: App, runtime: Runtime, filters: Filters, redraw: () => void,
-  report: Report, openModal: (modal: Modal) => void): void {
-  const all = runtime.index.all();
-  const shown = all.filter(({anime}) =>
-    (!filters.status || anime.status === filters.status)
+export function renderLibrary(el: HTMLElement, app: App, runtime: Runtime, all: CatalogEntry[], filters: Filters, redraw: () => void,
+  report: Report, openModal: OpenModal): void {
+  const shown = all.filter(anime =>
+    (!filters.name || [anime.title, anime.originalTitle, String(anime.bgm_id)].some(value => value?.toLocaleLowerCase().includes(filters.name)))
+    && (!filters.status || anime.status === filters.status)
     && (!filters.updates || !runtime.settings.airing || backlog(anime) > 0)
     && (!filters.weekday || anime.air_weekday === Number(filters.weekday))
     && matchesDate(anime.watched_date ?? "", filters.date, filters.missingDate));
-  shown.sort((a, b) => {
-    const lhs = a.anime;
-    const rhs = b.anime;
+  shown.sort((lhs, rhs) => {
     let order = 0;
     if (filters.sort === "updates" && runtime.settings.airing) order = backlog(rhs) - backlog(lhs);
     if (filters.sort === "day") order = (lhs.air_weekday ?? 8) - (rhs.air_weekday ?? 8);
     if (filters.sort === "date") order = dateKey(rhs.watched_date ?? "").localeCompare(dateKey(lhs.watched_date ?? "")) ||
       Number(!!rhs.watched_date) - Number(!!lhs.watched_date) ||
       (lhs.watched_date ?? "").localeCompare(rhs.watched_date ?? "");
-    return order || lhs.title.localeCompare(rhs.title, "zh") || a.file.path.localeCompare(b.file.path);
+    return order || lhs.title.localeCompare(rhs.title, "zh") || lhs.bgm_id - rhs.bgm_id;
   });
   if (!shown.length) {
-    el.createEl("p", {cls: "bangumi-muted", text: all.length ? "没有符合筛选条件的笔记。" : "还没有番剧笔记。可搜索添加或同步 Bangumi 收藏。"});
+    el.createEl("p", {cls: "bangumi-empty", text: all.length ? "没有符合条件的番剧。" : "清单还是空的。可以搜索添加，也可以同步已有收藏。"});
     return;
   }
   const lastPage = Math.ceil(shown.length / pageSize) - 1;
   filters.page = Math.min(filters.page, lastPage);
-  const list = el.createDiv({cls: "bangumi-list"});
-  for (const note of shown.slice(filters.page * pageSize, (filters.page + 1) * pageSize)) {
-    renderNote(list, app, runtime, note, report, openModal);
+  const list = el.createDiv({cls: "bangumi-grid"});
+  for (const anime of shown.slice(filters.page * pageSize, (filters.page + 1) * pageSize)) {
+    renderCard(list, app, runtime, anime, report, openModal);
   }
   if (lastPage > 0) {
     const controls = el.createDiv({cls: "bangumi-toolbar bangumi-pagination"});
     const back = controls.createEl("button", {text: "上一页"});
     back.disabled = filters.page === 0;
     back.addEventListener("click", () => { filters.page--; redraw(); });
-    controls.createSpan({text: (filters.page + 1) + " / " + (lastPage + 1) + " 页"});
+    controls.createSpan({text: (filters.page + 1) + " / " + (lastPage + 1) + " 页 · " + shown.length + " 部"});
     const next = controls.createEl("button", {text: "下一页"});
     next.disabled = filters.page === lastPage;
     next.addEventListener("click", () => { filters.page++; redraw(); });
   }
 }
 
-function renderNote(el: HTMLElement, app: App, runtime: Runtime, note: Note,
-  report: Report, openModal: (modal: Modal) => void): void {
-  const {anime, file} = note;
+function renderCard(el: HTMLElement, app: App, runtime: Runtime, anime: CatalogEntry,
+  report: Report, openModal: OpenModal): void {
   const id = anime.bgm_id;
-  const duplicate = runtime.index.pathsFor(id).length > 1;
-  const row = el.createDiv({cls: "bangumi-row"});
-  const first = row.createDiv({cls: "bangumi-row-main"});
-  const name = first.createEl("button", {cls: "bangumi-title", text: anime.title});
-  name.addEventListener("click", () => report(openNote(app, file)));
+  const card = el.createEl("article", {cls: "bangumi-card"});
+  const head = card.createDiv({cls: "bangumi-card-head"});
+  renderCover(head, anime, runtime.showCovers);
+  const first = head.createDiv({cls: "bangumi-card-main"});
+  const name = first.createEl("button", {cls: "bangumi-title", text: anime.title, attr: {title: anime.title}});
+  name.addEventListener("click", () => openAnime(app, anime, runtime.showCovers, openModal));
   const summary = first.createDiv({cls: "bangumi-meta"});
-  summary.createSpan({text: (anime.watched_eps ?? "—") + " / " + (anime.total_eps || "—") + " 集"});
-  const label = progressLabel(anime, runtime);
-  if (label) summary.createSpan({cls: backlog(anime) > 0 ? "bangumi-update" : "", text: label});
   if (anime.air_weekday) summary.createSpan({text: weekdays[anime.air_weekday - 1]});
-  if (duplicate) summary.createSpan({cls: "bangumi-update", text: "重复条目 ID"});
+  if (anime.releaseDate) summary.createSpan({text: anime.releaseDate});
+  if (anime.rating) summary.createSpan({text: "评分 " + anime.rating});
   if (runtime.settings.sync && runtime.collections.pending(id)) summary.createSpan({text: "待同步"});
-  const actions = row.createDiv({cls: "bangumi-row-actions"});
+  const progress = first.createDiv({cls: "bangumi-progress"});
+  progress.createSpan({text: (anime.watched_eps ?? 0) + " / " + (anime.total_eps || "—") + " 集"});
+  const label = progressLabel(anime, runtime);
+  if (label) progress.createSpan({cls: backlog(anime) > 0 ? "bangumi-update" : "bangumi-muted", text: label});
+  if (anime.total_eps) first.createEl("progress", {
+    attr: {max: String(anime.total_eps), value: String(Math.min(anime.total_eps, anime.watched_eps ?? 0)), "aria-label": "观看进度"},
+  });
+  const actions = card.createDiv({cls: "bangumi-card-actions"});
   const status = select(actions, anime.title + " 观看状态", [
     ...(!anime.status ? [["", "选择状态"] as [string, string]] : []),
     ...statuses.map((value): [string, string] => [value, value]),
   ], anime.status ?? "", value => {
     if (value) report(runtime.run(() => runtime.collections.edit(id, {status: value as Status}, runtime.settings.sync)));
   });
-  status.disabled = duplicate || runtime.busy;
+  status.disabled = runtime.busy;
   const date = actions.createEl("button", {text: anime.watched_date || "观看时间", attr: {"aria-label": "编辑 " + anime.title + " 的观看时间"}});
-  date.disabled = duplicate || runtime.busy;
+  date.disabled = runtime.busy;
   date.addEventListener("click", () => {
     const modal = new Modal(app).setTitle("观看时间");
     let pending = anime.watched_date ?? "";
     new Setting(modal.contentEl).setName(anime.title).setDesc("可填写日期、年月或自定义文本，留空可清除。")
       .addText(input => input.setValue(pending).setPlaceholder("YYYY-MM-DD").onChange(value => { pending = value; }));
-    new Setting(modal.contentEl).addButton(button => button.setButtonText("保存时间").setCta().onClick(() => {
+    new Setting(modal.contentEl).addButton(button => button.setButtonText("保存").setCta().onClick(() => {
       modal.close();
-      report(runtime.run(() => runtime.notes.editWatchedDate(id, pending.trim())));
+      report(runtime.run(() => runtime.catalog.editWatchedDate(id, pending.trim())));
     }));
     openModal(modal);
   });
-  const plus = actions.createEl("button", {text: "+1", cls: "bangumi-plus", attr: {"aria-label": anime.title + " 已看加一集"}});
-  plus.disabled = duplicate || runtime.busy || !!anime.total_eps && (anime.watched_eps ?? 0) >= anime.total_eps;
-  plus.addEventListener("click", () => report(runtime.run(async () => {
-    const current = runtime.index.find(id)?.anime.watched_eps ?? 0;
-    return runtime.collections.edit(id, {watched_eps: current + 1}, runtime.settings.sync);
+  addProgressButton(actions, anime, runtime, report);
+}
+
+export function addProgressButton(container: HTMLElement, anime: Anime, runtime: Runtime, report: Report): void {
+  const button = container.createEl("button", {text: "+1", cls: "bangumi-plus",
+    attr: {"aria-label": anime.title + " 已看加一集"}});
+  button.disabled = runtime.busy || !!anime.total_eps && (anime.watched_eps ?? 0) >= anime.total_eps;
+  button.addEventListener("click", () => report(runtime.run(() => {
+    const current = runtime.catalog.find(anime.bgm_id)?.watched_eps ?? 0;
+    return runtime.collections.edit(anime.bgm_id, {watched_eps: current + 1}, runtime.settings.sync);
   })));
 }
 
+export function openAnime(app: App, anime: CatalogEntry, showCovers: boolean, openModal: OpenModal): void {
+  const modal = new Modal(app).setTitle(anime.title);
+  const component = new Component();
+  component.load();
+  modal.onClose = () => component.unload();
+  const details = modal.contentEl.createDiv({cls: "bangumi-detail"});
+  const lead = details.createDiv({cls: "bangumi-card-head"});
+  renderCover(lead, anime, showCovers);
+  const copy = lead.createDiv({cls: "bangumi-card-main"});
+  if (anime.originalTitle) copy.createEl("p", {cls: "bangumi-muted", text: anime.originalTitle});
+  const meta = [anime.releaseDate, anime.total_eps && anime.total_eps + " 集", anime.rating && "个人评分 " + anime.rating].filter(Boolean);
+  if (meta.length) copy.createEl("p", {cls: "bangumi-meta", text: meta.join(" · ")});
+  if (anime.summary) copy.createEl("p", {text: anime.summary});
+  copy.createEl("a", {cls: "external-link", text: "Bangumi 条目", href: "https://bgm.tv/subject/" + anime.bgm_id,
+    attr: {target: "_blank", rel: "noopener"}});
+  for (const legacy of anime.legacy ?? []) {
+    if (!legacy.body.trim() && !legacy.properties) continue;
+    const section = details.createEl("section", {cls: "bangumi-legacy"});
+    section.createEl("h4", {text: "旧笔记"});
+    if (legacy.properties) {
+      const properties = section.createEl("dl");
+      for (const [key, value] of Object.entries(legacy.properties)) {
+        properties.createEl("dt", {text: key});
+        properties.createEl("dd", {text: typeof value === "string" ? value : JSON.stringify(value)});
+      }
+    }
+    if (legacy.body.trim()) void MarkdownRenderer.render(app, legacy.body, section.createDiv(), legacy.path, component)
+      .catch(() => section.createEl("pre", {text: legacy.body}));
+  }
+  openModal(modal);
+}
+
 export function renderConflicts(el: HTMLElement, app: App, runtime: Runtime,
-  report: Report, openModal: (modal: Modal) => void): void {
+  report: Report, openModal: OpenModal): void {
   if (!runtime.settings.sync || !runtime.collections.conflicts.size) return;
   const container = el.createDiv({cls: "bangumi-conflicts"});
   container.createEl("h3", {text: "待处理的同步差异"});
@@ -165,11 +207,10 @@ export function renderConflicts(el: HTMLElement, app: App, runtime: Runtime,
 }
 
 function renderConflict(el: HTMLElement, app: App, runtime: Runtime, conflict: Conflict,
-  report: Report, openModal: (modal: Modal) => void): void {
+  report: Report, openModal: OpenModal): void {
   const field = conflict.field === "status" ? "观看状态" : "已看集数";
   const line = el.createDiv({cls: "bangumi-conflict"});
-  let title = "Bangumi " + conflict.id;
-  try { title = runtime.index.find(conflict.id)?.anime.title ?? title; } catch { /* A duplicate ID is visible in the list. */ }
+  const title = runtime.catalog.find(conflict.id)?.title ?? "Bangumi " + conflict.id;
   line.createEl("strong", {text: title + " · " + field});
   line.createEl("p", {text: "笔记 " + conflict.local + " / Bangumi " + conflict.remote + (conflict.reason ? " · " + conflict.reason : "")});
   const buttons = line.createDiv({cls: "bangumi-toolbar"});

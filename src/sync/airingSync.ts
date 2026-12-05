@@ -3,13 +3,12 @@ import { freshFor, type MetadataStore } from "../cache/metadataCache";
 import { airedEstimate, type CalendarEntry, type Episode } from "../domain/anime";
 import { todayInZone } from "../domain/watchedDate";
 import type { Settings } from "../settings/schema";
-import type { NoteIndex } from "../vault/noteIndex";
-import type { NoteManager } from "../vault/noteManager";
+import type { Catalog } from "../vault/catalog";
 
 export class AiringSync {
   constructor(private readonly api: Bangumi, private readonly state: MetadataStore,
-    private readonly settings: Settings, private readonly index: NoteIndex,
-    private readonly notes: NoteManager, private readonly active: () => boolean) {}
+    private readonly settings: Settings, private readonly catalog: Catalog,
+    private readonly active: () => boolean) {}
 
   calendar() { return this.state.cached<CalendarEntry[]>("calendar"); }
 
@@ -22,7 +21,7 @@ export class AiringSync {
   }
 
   async refresh(): Promise<string> {
-    await this.index.ready();
+    await this.catalog.ready();
     let calendar = this.calendar();
     let calendarError = "";
     try {
@@ -37,8 +36,8 @@ export class AiringSync {
       if (calendarError) throw new Error(calendarError);
       return "已刷新每周放送表。";
     }
-    const candidates = new Set(this.index.all().filter(({anime}) =>
-      anime.status === "在看" || days.has(anime.bgm_id)).map(({anime}) => anime.bgm_id));
+    const candidates = new Set(this.catalog.all().filter(anime =>
+      anime.status === "在看" || days.has(anime.bgm_id)).map(anime => anime.bgm_id));
     const today = todayInZone(this.settings.timezone);
     let failures = 0;
     let completed = 0;
@@ -49,12 +48,12 @@ export class AiringSync {
       while (queue.length && this.active() && !stopped) {
         const id = queue.shift()!;
         try {
-          const local = this.index.find(id)?.anime;
+          const local = this.catalog.find(id);
           if (!local) continue;
           const episodes = await this.state.fetch("episodes:" + id, true, () => this.api.episodes(id, false));
           const {aired, incomplete} = airedEstimate(episodes.value, today);
           const air = incomplete && (local.aired_eps ?? 0) > aired || episodes.value.length === 0 ? undefined : aired;
-          await this.notes.patch(id, {aired_eps: air, air_weekday: confirmedCalendar ? days.get(id) : undefined});
+          await this.catalog.patch(id, {aired_eps: air, air_weekday: confirmedCalendar ? days.get(id) : undefined});
           completed++;
         } catch (error) {
           failures++;

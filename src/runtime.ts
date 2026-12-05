@@ -2,19 +2,18 @@ import { Component, type App } from "obsidian";
 import { Bangumi } from "./api/bangumi";
 import { MetadataStore } from "./cache/metadataCache";
 import type { Settings } from "./settings/schema";
-import { NoteIndex } from "./vault/noteIndex";
-import { NoteManager } from "./vault/noteManager";
+import { Catalog } from "./vault/catalog";
 import { CollectionSync } from "./sync/collectionSync";
 import { AiringSync } from "./sync/airingSync";
 
 export class Runtime extends Component {
-  readonly index: NoteIndex;
-  readonly notes: NoteManager;
+  readonly catalog: Catalog;
   readonly collections: CollectionSync;
   readonly airing: AiringSync;
   readonly api: Bangumi;
   private closed = false;
   private running = false;
+  private coverAccess = false;
   private readonly changed = new Set<() => void>();
 
   constructor(app: App, readonly settings: Settings) {
@@ -22,13 +21,19 @@ export class Runtime extends Component {
     const state = new MetadataStore(app);
     const active = () => !this.closed;
     this.api = new Bangumi(settings.secret ? app.secretStorage.getSecret(settings.secret) ?? "" : "", active);
-    this.index = this.addChild(new NoteIndex(app, settings));
-    this.notes = new NoteManager(app, settings, this.index, active);
-    this.collections = new CollectionSync(this.api, state, this.index, this.notes, settings.secret, active);
-    this.airing = new AiringSync(this.api, state, settings, this.index, this.notes, active);
+    this.catalog = this.addChild(new Catalog(app, settings));
+    this.collections = new CollectionSync(this.api, state, this.catalog, settings.secret, active);
+    this.airing = new AiringSync(this.api, state, settings, this.catalog, active);
   }
 
   get busy(): boolean { return this.running; }
+  get showCovers(): boolean { return this.coverAccess; }
+
+  enableCovers(): void {
+    if (this.coverAccess) return;
+    this.coverAccess = true;
+    this.notify();
+  }
 
   subscribe(listener: () => void): () => void {
     this.changed.add(listener);
