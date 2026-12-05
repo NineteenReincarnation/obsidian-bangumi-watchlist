@@ -1,0 +1,74 @@
+.bangumi-panel {
+  --bangumi-gap: 0.6rem;
+  display: grid;
+  align-content: start;
+  gap: 0.85rem;
+  padding-block: 0.5rem;
+}
+
+.bangumi-panel .bangumi-toolbar,
+.bangumi-panel .bangumi-filters,
+.bangumi-panel .bangumi-row-actions,
+.bangumi-panel .bangumi-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bangumi-gap);
+}
+
+.bangumi-panel .bangumi-toolbar button[aria-pressed="true"] {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.bangumi-panel .bangumi-filters[hidden],
+.bangumi-panel [role="status"]:empty {
+  display: none;
+}
+
+.bangumi-panel .bangumi-filters select,
+.bangumi-panel .bangumi-filters input,
+.bangumi-panel .bangumi-row-actions button { max-width: 100%; }
+
+.bangumi-panel .bangumi-toggle { display: inline-flex; align-items: center; gap: 0.3rem; }
+.bangumi-panel .bangumi-meta,
+.bangumi-panel .bangumi-muted { color: var(--text-muted); font-size: var(--font-ui-small); }
+
+.bangumi-panel .bangumi-update { color: var(--text-accent); font-weight: var(--font-semibold); }
+.bangumi-panel .bangumi-row,
+.bangumi-panel .bangumi-search-row,
+.bangumi-panel .bangumi-calendar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--bangumi-gap);
+  padding-block: 0.65rem;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.bangumi-panel .bangumi-title {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  height: auto;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: start;
+  font-weight: var(--font-semibold);
+  padding: 0.15rem 0;
+}
+
+.bangumi-panel .bangumi-title:hover { color: var(--text-accent); }
+.bangumi-panel .bangumi-row-main { min-width: 0; }
+.bangumi-panel .bangumi-plus { font-variant-numeric: tabular-nums; }
+.bangumi-panel .bangumi-pagination { margin-block-start: 0.75rem; }
+.bangumi-panel .bangumi-week { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 0.75rem; }
+.bangumi-panel .bangumi-day,
+.bangumi-panel .bangumi-conflict { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); padding: 0.75rem; }
+.bangumi-panel .bangumi-conflict + .bangumi-conflict { margin-block-start: 0.45rem; }
+.bangumi-panel .bangumi-day h3 { font-size: var(--font-ui-medium); margin: 0 0 0.2rem; }
+.bangumi-panel .bangumi-calendar-row:last-child { border-bottom: none; }
+.bangumi-panel .bangumi-calendar-row .bangumi-title,
+.bangumi-panel .bangumi-calendar-row .external-link { flex-basis: 100%; }
